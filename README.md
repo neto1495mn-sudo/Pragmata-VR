@@ -17,6 +17,12 @@
 
 ---
 
+[![Pragmata VR — gameplay video](https://img.youtube.com/vi/LwijN0aSGLc/maxresdefault.jpg)](https://www.youtube.com/watch?v=LwijN0aSGLc)
+
+*Clique na imagem para assistir ao vídeo no YouTube · Click the image to watch the video on YouTube.*
+
+---
+
 ## 🇧🇷 Português
 
 **Pragmata VR** transforma o **Pragmata** de PC (RE Engine / DirectX 12) em uma experiência completa de realidade virtual em primeira pessoa. Você enxerga pelos olhos do Hugh, mira e atira com os controles de movimento, seleciona armas com gestos no estilo *Half-Life: Alyx* e resolve o sistema de hacking da Diana diretamente com o dedo no painel 3D à sua frente.
