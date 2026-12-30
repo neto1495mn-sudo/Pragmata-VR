@@ -1,0 +1,44 @@
+{
+  "version": "0.4.0",
+  "launcher": "",
+  "files": [
+    {
+      "src": "payload/dinput8.dll",
+      "dest": "dinput8.dll"
+    },
+    {
+      "src": "payload/openxr_loader.dll",
+      "dest": "openxr_loader.dll"
+    },
+    {
+      "src": "payload/pragmata_vr.dll",
+      "dest": "reframework\\plugins\\pragmata_vr.dll"
+    },
+    {
+      "src": "payload/hand_fade_finger.tex.251111100",
+      "dest": "natives\\STM\\PragmataVR\\hand_fade_finger.tex.251111100"
+    },
+    {
+      "src": "payload/re2_fw_config.txt",
+      "dest": "re2_fw_config.txt",
+      "userdata": true
+    },
+    {
+      "src": "payload/pragmata_vr.json",
+      "dest": "reframework\\data\\pragmata_vr.json",
+      "userdata": true
+    }
+  ],
+  "extras": [
+    "re2_framework_log.txt",
+    "re2_framework_log.prev.txt",
+    "reframework_accessed_files.txt",
+    "reframework_faulty_files.txt",
+    "reframework_loose_files.txt",
+    "ref_ui.ini"
+  ],
+  "dataextras": [
+    "re2_fw_config.txt",
+    "reframework\\data\\pragmata_vr.json"
+  ]
+}
