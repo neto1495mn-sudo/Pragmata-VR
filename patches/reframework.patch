@@ -1,0 +1,593 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 52d149b..0f9e4c0 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -33,11 +33,8 @@ project(reframework
+ 	LANGUAGES
+ 		CXX
+ 		C
+-		CSharp
+ )
+ 
+-include(CSharpUtilities)
+-
+ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /MP")
+ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /MP")
+diff --git a/cmake.toml b/cmake.toml
+index 65535ed..8caffa5 100644
+--- a/cmake.toml
++++ b/cmake.toml
+@@ -4,7 +4,7 @@
+ # > cmake --build build --config Release
+ [project]
+ name = "reframework"
+-languages = ["CXX", "C", "CSharp"]
++languages = ["CXX", "C"]
+ cmake-after = """
+ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /MP")
+diff --git a/src/REFramework.hpp b/src/REFramework.hpp
+index 8e3db25..4fc64d9 100644
+--- a/src/REFramework.hpp
++++ b/src/REFramework.hpp
+@@ -213,7 +213,7 @@ private:
+     bool m_wants_device_object_cleanup{false};
+     bool m_wants_save_config{false};
+     std::atomic<bool> m_wants_save_imgui_config{false};
+-    bool m_draw_ui{true};
++    bool m_draw_ui{false}; // Pragmata VR: closed at start, Insert opens it
+     bool m_last_draw_ui{m_draw_ui};
+     bool m_is_ui_focused{false};
+     bool m_cursor_state{false};
+diff --git a/src/mods/VR.cpp b/src/mods/VR.cpp
+index 33e8f4a..d8981db 100644
+--- a/src/mods/VR.cpp
++++ b/src/mods/VR.cpp
+@@ -231,7 +231,7 @@ void VR::on_view_get_size(REManagedObject* scene_view, float* result) {
+ }
+ 
+ void VR::on_camera_get_projection_matrix(REManagedObject* camera, Matrix4x4f* result) {
+-    if (result == nullptr || !g_framework->is_ready() || !is_hmd_active() || m_disable_projection_matrix_override) {
++    if (result == nullptr || !g_framework->is_ready() || !is_hmd_active() || m_flat_view || m_disable_projection_matrix_override) {
+         return;
+     }
+ 
+@@ -257,7 +257,7 @@ Matrix4x4f* VR::gui_camera_get_projection_matrix_hook(REManagedObject* camera, M
+ 
+     auto& vr = VR::get();
+ 
+-    if (result == nullptr || !g_framework->is_ready() || !vr->is_hmd_active() || vr->m_disable_gui_camera_projection_matrix_override) {
++    if (result == nullptr || !g_framework->is_ready() || !vr->is_hmd_active() || vr->m_flat_view || vr->m_disable_gui_camera_projection_matrix_override) {
+         return original_func(camera, result);
+     }
+ 
+@@ -289,7 +289,7 @@ void VR::on_camera_get_view_matrix(REManagedObject* camera, Matrix4x4f* result)
+         return;
+     }
+ 
+-    if (!is_hmd_active() || m_disable_view_matrix_override) {
++    if (!is_hmd_active() || m_flat_view || m_disable_view_matrix_override) {
+         return;
+     }
+ 
+@@ -410,7 +410,7 @@ void VR::inputsystem_update_hook(void* ctx, REManagedObject* input_system) {
+ bool VR::on_pre_overlay_layer_draw(sdk::renderer::layer::Overlay* layer, void* render_ctx) {
+     // just don't render anything at all.
+     // overlays just seem to break stuff in VR.
+-    if (!is_hmd_active()) {
++    if (!is_hmd_active() || m_flat_view) {
+         return true;
+     }
+ 
+@@ -434,7 +434,7 @@ bool VR::on_pre_overlay_layer_update(sdk::renderer::layer::Overlay* layer, void*
+ }
+ 
+ bool VR::on_pre_post_effect_layer_draw(sdk::renderer::layer::PostEffect* layer, void* render_ctx) {
+-    if (!is_hmd_active()) {
++    if (!is_hmd_active() || m_flat_view) {
+         return true;
+     }
+ 
+@@ -729,6 +729,11 @@ void VR::on_lua_state_created(sol::state& lua) {
+         "get_action_joystick", &VR::get_action_joystick,
+         "get_action_joystick_click", &VR::get_action_joystick_click,
+         "get_action_a_button", &VR::get_action_a_button,
++        "get_action_trigger_touch", &VR::get_action_trigger_touch,
++        "get_action_thumb_touch", &VR::get_action_thumb_touch,
++        "get_action_trigger_value", &VR::get_action_trigger_value,
++        "get_action_grip_value", &VR::get_action_grip_value,
++        "get_action_value", &VR::get_action_value,
+         "get_action_b_button", &VR::get_action_b_button,
+         "get_action_weapon_dial", &VR::get_action_weapon_dial,
+         "get_action_minimap", &VR::get_action_minimap,
+@@ -758,7 +763,25 @@ void VR::on_lua_state_created(sol::state& lua) {
+         "set_handle_pause", [](VR* vr, bool state) { 
+             return vr->get_runtime()->handle_pause = state;
+         },
+-        "unhide_crosshair", &VR::unhide_crosshair
++        "ui_centered", [](VR* vr) { return true; },
++        "set_ui_in_headset", [](VR* vr, bool state) {
++            if (vr->m_openxr != nullptr) {
++                vr->m_openxr->ui_requested = state;
++            }
++        },
++        "unhide_crosshair", &VR::unhide_crosshair,
++        "set_flat_view", [](VR* vr, bool state) {
++            vr->m_flat_view = state;
++
++            if (vr->m_openxr != nullptr) {
++                if (state && !vr->m_openxr->screen) {
++                    vr->m_openxr->screen_place = true;
++                }
++
++                vr->m_openxr->screen = state;
++            }
++        },
++        "is_flat_view", [](VR* vr) { return vr->m_flat_view.load(); }
+     );
+ 
+     lua["vrmod"] = this;
+@@ -1453,6 +1476,42 @@ void VR::update_camera() {
+         return;
+     }
+ 
++    if (m_flat_view) {
++        m_needs_camera_restore = false;
++
++        // The picture keeps the headset size (tall), and the cinema screen shows only its middle 16:9 band.
++        // The camera is widened so that this band has the field of view the game asked for.
++        auto camera = sdk::get_primary_camera();
++
++        if (camera == nullptr || get_hmd_width() == 0 || get_hmd_height() == 0) {
++            return;
++        }
++
++        static auto via_camera = sdk::find_type_definition("via.Camera");
++        static auto get_fov_method = via_camera->get_method("get_FOV");
++        static auto set_fov_method = via_camera->get_method("set_FOV");
++        static auto set_vertical_enable_method = via_camera->get_method("set_VerticalEnable");
++        static auto set_aspect_ratio_method = via_camera->get_method("set_AspectRatio");
++
++        const auto width = (float)get_hmd_width();
++        const auto height = (float)get_hmd_height();
++        const auto band = width * 9.0f / 16.0f < height ? width * 9.0f / 16.0f / height : 1.0f;
++        auto fov = get_fov_method->call<float>(sdk::get_thread_context(), camera);
++
++        if (std::abs(fov - m_flat_fov_set) < 0.01f) {
++            fov = m_flat_fov_game; // the game did not write it again since the last frame
++        } else {
++            m_flat_fov_game = fov;
++        }
++
++        m_flat_fov_set = glm::degrees(2.0f * std::atan(std::tan(glm::radians(fov) * 0.5f) / band));
++
++        set_fov_method->call<void*>(sdk::get_thread_context(), camera, m_flat_fov_set);
++        set_vertical_enable_method->call<void*>(sdk::get_thread_context(), camera, true);
++        set_aspect_ratio_method->call<void*>(sdk::get_thread_context(), camera, width / height);
++        return;
++    }
++
+     if (inside_on_end) {
+         return;
+     }
+@@ -1529,7 +1588,7 @@ void VR::update_camera() {
+ }
+ 
+ void VR::update_camera_origin() {
+-    if (!is_hmd_active()) {
++    if (!is_hmd_active() || m_flat_view) {
+         return;
+     }
+ 
+@@ -2349,7 +2408,7 @@ thread_local std::vector<std::unique_ptr<GUIRestoreData>> g_elements_to_reset{};
+ bool VR::on_pre_gui_draw_element(REComponent* gui_element, void* primitive_context) {
+     inside_gui_draw = true;
+ 
+-    if (!get_runtime()->ready()) {
++    if (!get_runtime()->ready() || m_flat_view) {
+         return true;
+     }
+ 
+@@ -4088,6 +4147,30 @@ vr::HmdMatrix34_t VR::get_raw_transform(uint32_t index) const {
+     }
+ }
+ 
++float VR::get_action_value(vr::VRActionHandle_t action, vr::VRInputValueHandle_t source) const {
++    if (!get_runtime()->loaded || !get_runtime()->is_openxr()) {
++        return 0.0f;
++    }
++
++    const auto hand = (VRRuntime::Hand)source;
++
++    if (hand > VRRuntime::Hand::RIGHT) {
++        return 0.0f;
++    }
++
++    XrActionStateGetInfo get_info{XR_TYPE_ACTION_STATE_GET_INFO};
++    get_info.action = (XrAction)action;
++    get_info.subactionPath = m_openxr->hands[hand].path;
++
++    XrActionStateFloat state{XR_TYPE_ACTION_STATE_FLOAT};
++
++    if (xrGetActionStateFloat(m_openxr->session, &get_info, &state) != XR_SUCCESS || state.isActive != XR_TRUE) {
++        return 0.0f;
++    }
++
++    return state.currentState;
++}
++
+ bool VR::is_action_active(vr::VRActionHandle_t action, vr::VRInputValueHandle_t source) const {
+     if (!get_runtime()->loaded) {
+         return false;
+diff --git a/src/mods/VR.hpp b/src/mods/VR.hpp
+index 75efc93..9a6c7ac 100644
+--- a/src/mods/VR.hpp
++++ b/src/mods/VR.hpp
+@@ -180,6 +180,11 @@ public:
+     auto get_action_joystick() const { return m_action_joystick; }
+     auto get_action_joystick_click() const { return m_action_joystick_click; }
+     auto get_action_a_button() const { return m_action_a_button; }
++    auto get_action_trigger_touch() const { return m_action_trigger_touch; }
++    auto get_action_thumb_touch() const { return m_action_thumb_touch; }
++    auto get_action_trigger_value() const { return m_action_trigger_value; }
++    auto get_action_grip_value() const { return m_action_grip_value; }
++    float get_action_value(vr::VRActionHandle_t action, vr::VRInputValueHandle_t source) const; // 0..1, OpenXR analog
+     auto get_action_b_button() const { return m_action_b_button; }
+     auto get_action_weapon_dial() const { return m_action_weapon_dial; }
+     auto get_action_minimap() const { return m_action_minimap; }
+@@ -365,6 +370,10 @@ private:
+     vr::VRActionHandle_t m_action_joystick{};
+     vr::VRActionHandle_t m_action_joystick_click{};
+     vr::VRActionHandle_t m_action_a_button{};
++    vr::VRActionHandle_t m_action_trigger_touch{};
++    vr::VRActionHandle_t m_action_thumb_touch{};
++    vr::VRActionHandle_t m_action_trigger_value{};
++    vr::VRActionHandle_t m_action_grip_value{};
+     vr::VRActionHandle_t m_action_b_button{};
+     vr::VRActionHandle_t m_action_dpad_up{};
+     vr::VRActionHandle_t m_action_dpad_right{};
+@@ -393,6 +402,10 @@ private:
+         { "/actions/default/in/Joystick", m_action_joystick },
+         { "/actions/default/in/JoystickClick", m_action_joystick_click },
+         { "/actions/default/in/AButton", m_action_a_button },
++        { "/actions/default/in/TriggerTouch", m_action_trigger_touch },
++        { "/actions/default/in/ThumbTouch", m_action_thumb_touch },
++        { "/actions/default/in/TriggerValue", m_action_trigger_value },
++        { "/actions/default/in/GripValue", m_action_grip_value },
+         { "/actions/default/in/BButton", m_action_b_button },
+         { "/actions/default/in/DPad_Up", m_action_dpad_up },
+         { "/actions/default/in/DPad_Right", m_action_dpad_right },
+@@ -544,6 +557,11 @@ private:
+     bool m_disable_backbuffer_size_override{false};
+     bool m_disable_temporal_fix{false};
+     bool m_disable_post_effect_fix{false};
++    // Comparison view: the headset gets the game's own flat picture (same size, no VR changes to the rendering),
++    // to tell apart what the game does not draw from what the VR overrides hide.
++    std::atomic<bool> m_flat_view{false};
++    float m_flat_fov_game{0.0f}; // the camera FOV the game asked for, and the wider one written over it
++    float m_flat_fov_set{0.0f};
+ 
+     ValueList m_options{
+         *m_set_standing_key,
+diff --git a/src/mods/vr/Bindings.cpp b/src/mods/vr/Bindings.cpp
+index 05c51cf..fd03900 100644
+--- a/src/mods/vr/Bindings.cpp
++++ b/src/mods/vr/Bindings.cpp
+@@ -45,6 +45,22 @@ std::string VR::actions_json = R"(
+       "name": "/actions/default/in/JoystickClick",
+       "type": "boolean"
+     },
++    {
++      "name": "/actions/default/in/TriggerTouch",
++      "type": "boolean"
++    },
++    {
++      "name": "/actions/default/in/ThumbTouch",
++      "type": "boolean"
++    },
++    {
++      "name": "/actions/default/in/TriggerValue",
++      "type": "vector1"
++    },
++    {
++      "name": "/actions/default/in/GripValue",
++      "type": "vector1"
++    },
+     {
+       "name": "/actions/default/in/AButton",
+       "type": "boolean"
+diff --git a/src/mods/vr/D3D12Component.cpp b/src/mods/vr/D3D12Component.cpp
+index fa7a096..1ac3cee 100644
+--- a/src/mods/vr/D3D12Component.cpp
++++ b/src/mods/vr/D3D12Component.cpp
+@@ -92,6 +92,7 @@ vr::EVRCompositorError D3D12Component::on_frame(VR* vr) {
+         // OpenXR texture
+         if (runtime->is_openxr() && vr->m_openxr->ready()) {
+             m_openxr.copy(1, eye_texture.Get());
++            m_openxr.copy_ui();
+         }
+ 
+         // OpenVR texture
+@@ -539,6 +540,8 @@ std::optional<std::string> D3D12Component::OpenXR::create_swapchains() {
+ void D3D12Component::OpenXR::destroy_swapchains() {
+     std::scoped_lock _{this->mtx};
+ 
++    this->destroy_ui();
++
+ 	if (this->contexts.empty()) {
+         return;
+     }
+@@ -564,6 +567,112 @@ void D3D12Component::OpenXR::destroy_swapchains() {
+     VR::get()->m_openxr->swapchains.clear();
+ }
+ 
++void D3D12Component::OpenXR::destroy_ui() {
++    std::scoped_lock _{this->mtx};
++
++    auto& openxr = VR::get()->m_openxr;
++    openxr->ui_ready = false;
++    this->ui.texture_contexts.clear();
++    this->ui.textures.clear();
++
++    if (openxr->ui_swapchain.handle != XR_NULL_HANDLE) {
++        xrDestroySwapchain(openxr->ui_swapchain.handle);
++        openxr->ui_swapchain = {};
++    }
++}
++
++// Copies the ImGui render target (drawn by the framework after the eyes, so one frame old) to its own swapchain.
++void D3D12Component::OpenXR::copy_ui() {
++    std::scoped_lock _{this->mtx};
++
++    auto& openxr = VR::get()->m_openxr;
++    openxr->ui_ready = false;
++
++    if (!(openxr->ui_requested || g_framework->is_drawing_ui())) {
++        return;
++    }
++
++    if (openxr->frame_state.shouldRender != XR_TRUE || !openxr->frame_began) {
++        return;
++    }
++
++    auto source = g_framework->get_rendertarget_d3d12();
++
++    if (source == nullptr) {
++        return;
++    }
++
++    const auto desc = source->GetDesc();
++
++    if (openxr->ui_swapchain.handle != XR_NULL_HANDLE &&
++        ((uint32_t)openxr->ui_swapchain.width != desc.Width || (uint32_t)openxr->ui_swapchain.height != desc.Height)) {
++        this->destroy_ui();
++    }
++
++    if (openxr->ui_swapchain.handle == XR_NULL_HANDLE) {
++        XrSwapchainCreateInfo info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
++        info.arraySize = 1;
++        info.format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
++        info.width = (uint32_t)desc.Width;
++        info.height = desc.Height;
++        info.mipCount = 1;
++        info.faceCount = 1;
++        info.sampleCount = 1;
++        info.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
++
++        runtimes::OpenXR::Swapchain swapchain{};
++        swapchain.width = info.width;
++        swapchain.height = info.height;
++
++        if (xrCreateSwapchain(openxr->session, &info, &swapchain.handle) != XR_SUCCESS) {
++            spdlog::error("[VR] D3D12: Failed to create UI swapchain.");
++            return;
++        }
++
++        openxr->ui_swapchain = swapchain;
++
++        uint32_t count{};
++        xrEnumerateSwapchainImages(swapchain.handle, 0, &count, nullptr);
++        this->ui.textures.assign(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
++        this->ui.texture_contexts.clear();
++
++        for (uint32_t i = 0; i < count; ++i) {
++            this->ui.texture_contexts.push_back(std::make_unique<d3d12::TextureContext>());
++            this->ui.texture_contexts[i]->commands.setup((std::wstring{L"OpenXR UI Commands "} + std::to_wstring(i)).c_str());
++        }
++
++        if (count == 0 || xrEnumerateSwapchainImages(swapchain.handle, count, &count, (XrSwapchainImageBaseHeader*)&this->ui.textures[0]) != XR_SUCCESS) {
++            spdlog::error("[VR] D3D12: Failed to get UI swapchain images.");
++            this->destroy_ui();
++            return;
++        }
++
++        spdlog::info("[VR] Created UI swapchain {}x{}", swapchain.width, swapchain.height);
++    }
++
++    XrSwapchainImageAcquireInfo acquire_info{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
++    uint32_t index{};
++
++    if (xrAcquireSwapchainImage(openxr->ui_swapchain.handle, &acquire_info, &index) != XR_SUCCESS) {
++        return;
++    }
++
++    XrSwapchainImageWaitInfo wait_info{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
++    wait_info.timeout = XR_INFINITE_DURATION;
++    const auto waited = xrWaitSwapchainImage(openxr->ui_swapchain.handle, &wait_info) == XR_SUCCESS;
++
++    if (waited) {
++        auto& texture_ctx = this->ui.texture_contexts[index];
++        texture_ctx->commands.wait(INFINITE);
++        texture_ctx->commands.copy(source.Get(), this->ui.textures[index].texture,
++            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
++        texture_ctx->commands.execute();
++    }
++
++    XrSwapchainImageReleaseInfo release_info{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
++    openxr->ui_ready = xrReleaseSwapchainImage(openxr->ui_swapchain.handle, &release_info) == XR_SUCCESS && waited;
++}
++
+ void D3D12Component::OpenXR::copy(uint32_t swapchain_idx, ID3D12Resource* resource) {
+     std::scoped_lock _{this->mtx};
+ 
+diff --git a/src/mods/vr/D3D12Component.hpp b/src/mods/vr/D3D12Component.hpp
+index ae2d20a..39098a2 100644
+--- a/src/mods/vr/D3D12Component.hpp
++++ b/src/mods/vr/D3D12Component.hpp
+@@ -105,6 +105,8 @@ private:
+         std::optional<std::string> create_swapchains();
+         void destroy_swapchains();
+         void copy(uint32_t swapchain_idx, ID3D12Resource* src);
++        void copy_ui();
++        void destroy_ui();
+         void wait_for_all_copies() {
+             std::scoped_lock _{this->mtx};
+ 
+@@ -124,6 +126,7 @@ private:
+         };
+ 
+         std::vector<SwapchainContext> contexts{};
++        SwapchainContext ui{};
+         std::recursive_mutex mtx{};
+         std::array<uint32_t, 2> last_resolution{};
+     } m_openxr;
+diff --git a/src/mods/vr/runtimes/OpenXR.cpp b/src/mods/vr/runtimes/OpenXR.cpp
+index b64d433..d596354 100644
+--- a/src/mods/vr/runtimes/OpenXR.cpp
++++ b/src/mods/vr/runtimes/OpenXR.cpp
+@@ -1305,7 +1305,36 @@ XrResult OpenXR::end_frame() {
+ 
+     // we CANT push the layers every time, it cause some layer error
+     // in xrEndFrame, so we must only do it when shouldRender is true
+-    if (this->frame_state.shouldRender == XR_TRUE) {
++    const auto cinema = this->screen.load() && !this->stage_views.empty() && !this->swapchains.empty();
++    XrCompositionLayerQuad screen_layer{XR_TYPE_COMPOSITION_LAYER_QUAD};
++
++    if (this->frame_state.shouldRender == XR_TRUE && cinema) {
++        if (this->screen_place.exchange(false)) {
++            const auto& head = this->stage_views[0].pose;
++            const auto q = glm::quat{head.orientation.w, head.orientation.x, head.orientation.y, head.orientation.z};
++            const auto forward = q * glm::vec3{0.0f, 0.0f, -1.0f};
++            const auto yaw = std::atan2(-forward.x, -forward.z);
++            constexpr float distance = 4.0f;
++
++            this->screen_pose.orientation = {0.0f, std::sin(yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)};
++            this->screen_pose.position = {head.position.x - std::sin(yaw) * distance, head.position.y, head.position.z - std::cos(yaw) * distance};
++        }
++
++        const auto& swapchain = this->swapchains[0];
++        const auto band = swapchain.width * 9 / 16 < swapchain.height ? swapchain.width * 9 / 16 : swapchain.height;
++        constexpr float screen_width = 5.0f;
++
++        screen_layer.space = this->stage_space;
++        screen_layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
++        screen_layer.subImage.swapchain = swapchain.handle;
++        screen_layer.subImage.imageRect.offset = {0, (swapchain.height - band) / 2};
++        screen_layer.subImage.imageRect.extent = {swapchain.width, band};
++        screen_layer.pose = this->screen_pose;
++        screen_layer.size = {screen_width, screen_width * (float)band / (float)swapchain.width};
++        layers.push_back((XrCompositionLayerBaseHeader*)&screen_layer);
++    }
++
++    if (this->frame_state.shouldRender == XR_TRUE && !cinema) {
+         projection_layer_views.resize(this->stage_views.size(), {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW});
+ 
+         for (auto i = 0; i < projection_layer_views.size(); ++i) {
+@@ -1325,6 +1354,53 @@ XrResult OpenXR::end_frame() {
+         layers.push_back((XrCompositionLayerBaseHeader*)&layer);
+     }
+ 
++    XrCompositionLayerQuad ui_layer{XR_TYPE_COMPOSITION_LAYER_QUAD};
++
++    if (!this->ui_requested) {
++        this->ui_placed = false; // the next opening places it again
++    }
++
++    if (this->frame_state.shouldRender == XR_TRUE && this->ui_ready && this->ui_swapchain.handle != XR_NULL_HANDLE) {
++        ui_layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
++        ui_layer.space = this->view_space;
++        ui_layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
++        ui_layer.subImage.swapchain = this->ui_swapchain.handle;
++        // Show only the area ImGui draws into (its display size can be smaller than the texture), straight ahead.
++        const auto display = ImGui::GetIO().DisplaySize;
++        const auto ui_w = display.x >= 1.0f && display.x < this->ui_swapchain.width ? (int32_t)display.x : this->ui_swapchain.width;
++        const auto ui_h = display.y >= 1.0f && display.y < this->ui_swapchain.height ? (int32_t)display.y : this->ui_swapchain.height;
++        ui_layer.subImage.imageRect.extent = {ui_w, ui_h};
++        ui_layer.pose.orientation.w = 1.0f;
++        ui_layer.pose.position.z = -1.5f;
++
++        // Our menu stays in the room. REFramework's own window (not requested) keeps following the head.
++        if (this->ui_requested && this->stage_views.size() >= 2) {
++            if (!this->ui_placed) {
++                const auto& left = this->stage_views[0].pose;
++                const auto& right = this->stage_views[1].pose;
++                const auto q = glm::quat{left.orientation.w, left.orientation.x, left.orientation.y, left.orientation.z};
++                const auto forward = q * glm::vec3{0.0f, 0.0f, -1.0f};
++                const auto yaw = std::atan2(-forward.x, -forward.z);
++                // Looking a bit up or down places it there too; never tilted sideways, never far overhead or underfoot.
++                const auto pitch = std::clamp(std::asin(std::clamp(forward.y, -1.0f, 1.0f)), -0.6f, 0.4f);
++                const auto turn = glm::angleAxis(yaw, glm::vec3{0.0f, 1.0f, 0.0f}) * glm::angleAxis(pitch, glm::vec3{1.0f, 0.0f, 0.0f});
++                const auto eyes = glm::vec3{left.position.x + right.position.x, left.position.y + right.position.y,
++                                            left.position.z + right.position.z} * 0.5f;
++                const auto at = eyes + turn * glm::vec3{0.0f, 0.0f, -1.5f};
++
++                this->ui_pose.orientation = {turn.x, turn.y, turn.z, turn.w};
++                this->ui_pose.position = {at.x, at.y, at.z};
++                this->ui_placed = true;
++            }
++
++            ui_layer.space = this->stage_space;
++            ui_layer.pose = this->ui_pose;
++        }
++
++        ui_layer.size = {1.8f, 1.8f * (float)ui_h / (float)ui_w};
++        layers.push_back((XrCompositionLayerBaseHeader*)&ui_layer);
++    }
++
+     XrFrameEndInfo frame_end_info{XR_TYPE_FRAME_END_INFO};
+     frame_end_info.displayTime = this->frame_state.predictedDisplayTime;
+     frame_end_info.environmentBlendMode = this->blend_mode;
+diff --git a/src/mods/vr/runtimes/OpenXR.hpp b/src/mods/vr/runtimes/OpenXR.hpp
+index d2df3e9..cd67617 100644
+--- a/src/mods/vr/runtimes/OpenXR.hpp
++++ b/src/mods/vr/runtimes/OpenXR.hpp
+@@ -71,6 +71,19 @@ public:
+     XrResult begin_frame();
+     XrResult end_frame();
+ 
++    // Menu quad in front of the head (REF menu, or any script window when a script asks for it).
++    Swapchain ui_swapchain{};
++    bool ui_requested{false};
++    bool ui_ready{false};
++    // The menu asked for by ui_requested hangs in the room: placed once where the head was looking when it opened.
++    bool ui_placed{false};
++    XrPosef ui_pose{};
++
++    // Cinema screen (flat comparison view): the left eye picture, 16:9, standing in the room in front of the player.
++    std::atomic<bool> screen{false};
++    std::atomic<bool> screen_place{false}; // put it where the head is looking, at the next frame
++    XrPosef screen_pose{};
++
+     void begin_profile() {
+         if (!this->profile_calls) {
+             return;
+@@ -228,6 +241,18 @@ public:
+         {"/user/hand/*/input/trackpad/click", "touchpadclick"}, // vive & others
+         {"/user/hand/*/output/haptic", "haptic"}, // most of them
+ 
++        // Where the fingers rest, for animated hands (not every controller has all of these; the others are dropped)
++        {"/user/hand/*/input/trigger/touch", "triggertouch"},
++        {"/user/hand/*/input/trigger/value", "triggervalue"},
++        {"/user/hand/*/input/squeeze/value", "gripvalue"},
++        {"/user/hand/*/input/x/touch", "thumbtouch"},
++        {"/user/hand/*/input/y/touch", "thumbtouch"},
++        {"/user/hand/*/input/a/touch", "thumbtouch"},
++        {"/user/hand/*/input/b/touch", "thumbtouch"},
++        {"/user/hand/*/input/thumbstick/touch", "thumbtouch"},
++        {"/user/hand/*/input/thumbrest/touch", "thumbtouch"},
++        {"/user/hand/*/input/trackpad/touch", "thumbtouch"},
++
+         {"/user/hand/right/input/a/click", "re3_dodge"},
+         {"/user/hand/left/input/trigger", "weapondial_start"},
+     };

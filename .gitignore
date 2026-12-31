@@ -1,0 +1,12 @@
+﻿plugin/build/
+plugin/test/*.exe
+plugin/test/*.obj
+installer/payload/
+installer/build/
+installer/dist/
+installer/release/
+thirdparty/
+logs/
+downloads/
+__pycache__/
+*.pyc
