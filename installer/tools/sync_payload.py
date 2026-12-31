@@ -3,7 +3,7 @@ import hashlib, os, shutil, sys
 
 installer_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 repo_dir = os.path.dirname(installer_dir)
-game_dir = os.environ.get('PRAGMATA_DIR', r'D:\Pragmata')
+game_dir = os.environ.get('PRAGMATA_DIR', r'C:\Program Files (x86)\Steam\steamapps\common\PRAGMATA')
 payload_dir = os.path.join(installer_dir, 'payload')
 os.makedirs(payload_dir, exist_ok=True)
 

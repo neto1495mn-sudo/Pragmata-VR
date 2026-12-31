@@ -29,10 +29,11 @@ B
 cmd //c "plugin\\build\\build.bat" || { echo "ERRO na compilacao"; exit 1; }
 ls -la --time-style=long-iso $B/pragmata_vr.dll
 if [ "$1" = install ]; then
-  P=/d/Pragmata/reframework/plugins
+  GAME_DIR=""
+  P="$GAME_DIR/reframework/plugins"
   # The game keeps the loaded DLL open: rename it, the new one is used from the next start.
-  [ -f $P/pragmata_vr.dll ] && { rm -f $P/pragmata_vr.old; mv $P/pragmata_vr.dll $P/pragmata_vr.old; }
-  cp $B/pragmata_vr.dll $P/ && cmp $B/pragmata_vr.dll $P/pragmata_vr.dll && echo "instalada"
+  [ -f "$P/pragmata_vr.dll" ] && { rm -f "$P/pragmata_vr.old"; mv "$P/pragmata_vr.dll" "$P/pragmata_vr.old"; }
+  cp "$B/pragmata_vr.dll" "$P/" && cmp "$B/pragmata_vr.dll" "$P/pragmata_vr.dll" && echo "instalada"
   # The see-through hand of the hack: a texture made by tools/hand_fade.py, read by REFramework's loose texture loader.
-  mkdir -p /d/Pragmata/natives/STM/PragmataVR && cp mod/natives/STM/PragmataVR/* /d/Pragmata/natives/STM/PragmataVR/ || echo "ERRO: textura da mao nao copiada"
+  mkdir -p "$GAME_DIR/natives/STM/PragmataVR" && cp mod/natives/STM/PragmataVR/* "$GAME_DIR/natives/STM/PragmataVR/" || echo "ERRO: textura da mao nao copiada"
 fi
